@@ -96,6 +96,8 @@ import com.winlator.core.GPUHelper
 import com.winlator.core.WineInfo
 import com.winlator.core.WineInfo.MAIN_WINE_VERSION
 import com.winlator.fexcore.FEXCoreManager
+import com.winlator.inputcontrols.InputControlsManager
+import com.winlator.inputcontrols.ControlsProfile
 import java.util.Locale
 
 /**
@@ -123,6 +125,7 @@ fun ContainerConfigDialog(
     default: Boolean = false,
     title: String,
     initialConfig: ContainerData = ContainerData(),
+    container: Container? = null,
     onDismissRequest: () -> Unit,
     onSave: (ContainerData) -> Unit,
 ) {
@@ -1394,6 +1397,23 @@ fun ContainerConfigDialog(
                                 )
                             }
                             if (selectedTab == 3) SettingsGroup() {
+                                val context = LocalContext.current
+                                var showProfileEditor: ControlsProfile? by remember { mutableStateOf(null) }
+
+                                // Profile Selection Card - Prominent placement at top
+                                app.gamenative.ui.component.settings.ProfileSelectionCard(
+                                    context = context,
+                                    selectedProfileId = config.controlsProfileId,
+                                    onProfileSelected = { profileId ->
+                                        config = config.copy(controlsProfileId = profileId)
+                                    },
+                                    onEditProfile = { profile ->
+                                        showProfileEditor = profile
+                                    },
+                                    container = container
+                                )
+
+                                // Wine API Settings Section
                                 if (!default) {
                                     SettingsSwitch(
                                         colors = settingsTileColorsAlt(),
@@ -1404,7 +1424,7 @@ fun ContainerConfigDialog(
                                         },
                                     )
                                 }
-                                // Enable XInput API
+
                                 SettingsSwitch(
                                     colors = settingsTileColorsAlt(),
                                     title = { Text(text = stringResource(R.string.enable_xinput_api)) },
@@ -1413,7 +1433,7 @@ fun ContainerConfigDialog(
                                         config = config.copy(enableXInput = it)
                                     }
                                 )
-                                // Enable DirectInput API
+
                                 SettingsSwitch(
                                     colors = settingsTileColorsAlt(),
                                     title = { Text(text = stringResource(R.string.enable_directinput_api)) },
@@ -1422,7 +1442,30 @@ fun ContainerConfigDialog(
                                         config = config.copy(enableDInput = it)
                                     }
                                 )
-                                // DirectInput Mapper Type
+                                 // Auto-hide Controls
+                                SettingsSwitch(
+                                    colors = settingsTileColors(),
+                                    title = { Text(text = "Auto-hide On-Screen Controls") },
+                                    subtitle = { Text(text = "Automatically hide on-screen controls when a physical controller is connected") },
+                                    state = config.autoHideControls,
+                                    onCheckedChange = {
+                                        config = config.copy(autoHideControls = it)
+                                    }
+                                )
+
+                                // Show profile editor dialog if requested
+                                showProfileEditor?.let { profileToEdit ->
+                                    app.gamenative.ui.component.dialog.UnifiedProfileEditorDialog(
+                                        profile = profileToEdit,
+                                        initialTab = 0,
+                                        onDismiss = { showProfileEditor = null },
+                                        onSave = {
+                                            showProfileEditor = null
+                                            // Refresh config to pick up any profile changes
+                                        }
+                                    )
+                                }
+
                                 SettingsListDropdown(
                                     colors = settingsTileColors(),
                                     title = { Text(text = stringResource(R.string.directinput_mapper_type)) },
@@ -1440,7 +1483,7 @@ fun ContainerConfigDialog(
                                     onCheckedChange = { config = config.copy(disableMouseInput = it) }
                                 )
 
-                                // Touchscreen mode
+                                // Auto-hide Controls
                                 SettingsSwitch(
                                     colors = settingsTileColorsAlt(),
                                     title = { Text(text = stringResource(R.string.touchscreen_mode)) },
