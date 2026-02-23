@@ -729,7 +729,7 @@ fun XServerScreen(
                 PluviaApp.touchpadView = TouchpadView(context, getxServer(), PrefManager.getBoolean("capture_pointer_on_external_mouse", true))
                 frameLayout.addView(PluviaApp.touchpadView)
                 PluviaApp.touchpadView?.setMoveCursorToTouchpoint(PrefManager.getBoolean("move_cursor_to_touchpoint", false))
-                
+
                 // Add invisible IME receiver to capture system keyboard input when keyboard is on external display
                 val imeDisplayContext = context.display?.let { display ->
                     context.createDisplayContext(display)
@@ -748,7 +748,7 @@ fun XServerScreen(
                     isClickable = false
                 }
                 frameLayout.addView(imeReceiver)
-                
+
                 getxServer().winHandler = WinHandler(getxServer(), this)
                 win32AppWorkarounds = Win32AppWorkarounds(getxServer())
                 touchMouse = TouchMouse(getxServer())
@@ -1754,6 +1754,7 @@ private fun setupXEnvironment(
     envVars.put("WINEPREFIX", imageFs.wineprefix)
     if (container.isShowFPS){
         envVars.put("DXVK_HUD", "fps,frametimes")
+        envVars.put("D7VK_HUD", "fps,frametimes")
         envVars.put("VK_INSTANCE_LAYERS", "VK_LAYER_MESA_overlay")
         envVars.put("MESA_OVERLAY_SHOW_FPS", 1)
     }
@@ -2763,6 +2764,17 @@ private fun setupWineSystemFiles(
             dxwrapper = "dxvk-" + xServerState.value.dxwrapperConfig?.get("version"),
         )
     }
+    if (xServerState.value.dxwrapper == "d7vk") {
+        // Set version for d7vk or use default if not found.
+        var version = xServerState.value.dxwrapperConfig?.get("version")
+        if (version == null || (version is String && version.isBlank())) {
+            version = DefaultVersion.D7VK
+            xServerState.value.dxwrapperConfig?.put("version", version)
+        }
+        xServerState.value = xServerState.value.copy(
+            dxwrapper = "d7vk-" + version,
+        )
+    }
 
     // Also normalize VKD3D to include version like vkd3d-<version>
     if (xServerState.value.dxwrapper == "vkd3d") {
@@ -2946,12 +2958,12 @@ private fun extractDXWrapperFiles(
             }
         }
         else -> {
+            // Handle dxvk-*, d8vk-* and d7vk-* versions (dxvk-2.4.1, d7vk-1.0, etc.)
             val profile: ContentProfile? = contentsManager.getProfileByEntryName(dxwrapper)
-            // This block handles dxvk-VERSION strings
-            Timber.i("Extracting DXVK/D8VK DLLs for dxwrapper: $dxwrapper")
+            Timber.i("Extracting DXVK/D7VK/D8VK DLLs for dxwrapper: $dxwrapper")
             restoreOriginalDllFiles(context, container, containerManager, imageFs, "d3d12.dll", "d3d12core.dll", "ddraw.dll")
             if (profile != null) {
-                Timber.d("Applying user-defined DXVK content profile: " + dxwrapper)
+                Timber.d("Applying user-defined content profile: " + dxwrapper)
                 contentsManager.applyContent(profile);
             } else {
                 TarCompressorUtils.extract(
