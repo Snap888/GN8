@@ -80,6 +80,7 @@ import kotlinx.coroutines.CoroutineScope
 import timber.log.Timber
 import app.gamenative.PluviaApp
 import app.gamenative.events.AndroidEvent
+import app.gamenative.externaldisplay.ExternalDisplayInputController
 import app.gamenative.ui.screen.auth.EpicOAuthActivity
 import app.gamenative.ui.screen.auth.GOGOAuthActivity
 import app.gamenative.ui.screen.auth.AmazonOAuthActivity
@@ -238,6 +239,29 @@ fun SettingsGroupInterface(
             title = { Text(text = stringResource(R.string.settings_language)) },
             subtitle = { Text(text = LocaleHelper.getLanguageDisplayName(PrefManager.appLanguage)) },
             onClick = { openLanguageDialog = true },
+        )
+
+        // External Display Input Theme
+        var selectedExternalDisplayTheme by rememberSaveable {
+            mutableStateOf(
+                ExternalDisplayInputController.Theme.fromConfig(PrefManager.externalDisplayTheme),
+            )
+        }
+        val externalDisplayThemes = ExternalDisplayInputController.Theme.entries
+        val externalDisplayThemeLabels = listOf(
+            stringResource(R.string.settings_external_display_theme_default),
+            stringResource(R.string.settings_external_display_theme_black),
+        )
+        SettingsListDropdown(
+                colors = settingsTileColorsAlt(),
+                title = { Text(text = stringResource(R.string.settings_external_display_theme)) },
+                items = externalDisplayThemeLabels,
+                value = externalDisplayThemes.indexOf(selectedExternalDisplayTheme),
+                onItemSelected = { newTheme ->
+                    val theme = externalDisplayThemes[newTheme]
+                    selectedExternalDisplayTheme = theme
+                    PrefManager.externalDisplayTheme = theme.name
+                }
         )
 
         // Unified visual icon picker (affects app and notification icons)
