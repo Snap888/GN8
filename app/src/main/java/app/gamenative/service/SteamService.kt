@@ -1480,6 +1480,9 @@ class SteamService : Service(), IChallengeUrlChanged {
                         // Some notes here:
                         // Write should always be 1 in mobile device, as normally it does not use a SSD for storage
                         // And to have maximum throughput, set downloadRatio = decompressRatio = 1.0 x CPU Cores
+                        //Update: This does not seem to hold true for external storage, and especially SD cards
+                        //Initial testing seems to indicate decompress should be one thread only, and download threads only slightly higher
+
                         var downloadRatio = 0.0
                         var decompressRatio = 0.0
 
@@ -1504,7 +1507,7 @@ class SteamService : Service(), IChallengeUrlChanged {
 
                         val cpuCores = Runtime.getRuntime().availableProcessors()
                         val maxDownloads = (cpuCores * downloadRatio).toInt().coerceAtLeast(1)
-                        val maxDecompress = (cpuCores * decompressRatio).toInt().coerceAtLeast(1)
+                        val maxDecompress = if (PrefManager.sdCardCap && PrefManager.useExternalStorage) 2 else (cpuCores * decompressRatio).toInt().coerceAtLeast(1)
 
                         Timber.i("CPU Cores: $cpuCores")
                         Timber.i("maxDownloads: $maxDownloads")
