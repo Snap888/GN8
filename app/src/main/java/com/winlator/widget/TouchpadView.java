@@ -62,6 +62,9 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private boolean pressExecuted;
     private final boolean capturePointerOnExternalMouse;
     private boolean pointerCaptureRequested;
+    private float capturedPointerRemainderX = 0f;
+    private float capturedPointerRemainderY = 0f;
+    private boolean isFirstCapturedMove = true;
 
     // ── Gesture configuration ────────────────────────────────────────
     private TouchGestureConfig gestureConfig = new TouchGestureConfig();
@@ -107,6 +110,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     // Accumulated deltas for deciding which two-finger gesture to lock into
     private float accumulatedPinchDelta, accumulatedPanDelta;
 
+    private final Runnable[] pendingButtonReleases = new Runnable[Pointer.Button.values().length];
+
     public TouchpadView(Context context, XServer xServer, boolean capturePointerOnExternalMouse) {
         super(context);
         this.capturePointerOnExternalMouse = capturePointerOnExternalMouse;
@@ -143,6 +148,16 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         super.onWindowFocusChanged(hasFocus);
         // allow re-capture after app returns from background
         if (hasFocus) pointerCaptureRequested = false;
+    }
+
+    @Override
+    public void onPointerCaptureChange(boolean hasCapture) {
+        super.onPointerCaptureChange(hasCapture);
+        if (hasCapture) {
+            isFirstCapturedMove = true;
+            capturedPointerRemainderX = 0f;
+            capturedPointerRemainderY = 0f;
+        }
     }
 
     private static StateListDrawable createTransparentBackground() {
@@ -813,6 +828,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private void injectClick(String action) {
         Pointer.Button btn = actionToButton(action);
         if (btn != null) {
+            cancelPendingRelease(btn);
             if (xServer.isRelativeMouseMovement()) {
                 xServer.getWinHandler().mouseEvent(buttonToDownFlag(btn), 0, 0, 0);
             } else {
@@ -824,6 +840,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private void injectRelease(String action) {
         Pointer.Button btn = actionToButton(action);
         if (btn != null) {
+            cancelPendingRelease(btn);
             if (xServer.isRelativeMouseMovement()) {
                 xServer.getWinHandler().mouseEvent(buttonToUpFlag(btn), 0, 0, 0);
             } else {
@@ -851,6 +868,37 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         if (btn == Pointer.Button.BUTTON_RIGHT)  return MouseEventFlags.RIGHTUP;
         if (btn == Pointer.Button.BUTTON_MIDDLE) return MouseEventFlags.MIDDLEUP;
         return MouseEventFlags.LEFTUP;
+    }
+
+    private void cancelPendingRelease(Pointer.Button button) {
+        if (button == null) return;
+        int index = button.ordinal();
+        if (index < pendingButtonReleases.length && pendingButtonReleases[index] != null) {
+            removeCallbacks(pendingButtonReleases[index]);
+            pendingButtonReleases[index] = null;
+        }
+    }
+
+    private Pointer.Button externalToXButton(int motionButton) {
+        if (motionButton == MotionEvent.BUTTON_PRIMARY) return Pointer.Button.BUTTON_LEFT;
+        if (motionButton == MotionEvent.BUTTON_SECONDARY) return Pointer.Button.BUTTON_RIGHT;
+        if (motionButton == MotionEvent.BUTTON_TERTIARY) return Pointer.Button.BUTTON_MIDDLE;
+        return null;
+    }
+
+    private void delayedRelease(Pointer.Button button) {
+        if (button == null) return;
+        cancelPendingRelease(button);
+        final int index = button.ordinal();
+        Runnable releaseTask = () -> {
+            if (xServer.isRelativeMouseMovement())
+                xServer.getWinHandler().mouseEvent(buttonToUpFlag(button), 0, 0, 0);
+            else
+                xServer.injectPointerButtonRelease(button);
+            pendingButtonReleases[index] = null;
+        };
+        pendingButtonReleases[index] = releaseTask;
+        postDelayed(releaseTask, 30);
     }
 
     private float twoFingerDistance(MotionEvent event) {
@@ -897,7 +945,9 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     private void performMiddleMousePan(float dx, float dy) {
         if (!twoFingerMiddleButtonDown) {
-            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_MIDDLE);
+            Pointer.Button button = Pointer.Button.BUTTON_MIDDLE;
+            cancelPendingRelease(button);
+            xServer.injectPointerButtonPress(button);
             twoFingerMiddleButtonDown = true;
         }
         // Convert raw screen pixel delta to X-server coordinates by transforming
@@ -917,7 +967,9 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     private void releaseTwoFingerMiddleButton() {
         if (twoFingerMiddleButtonDown) {
-            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_MIDDLE);
+            Pointer.Button button = Pointer.Button.BUTTON_MIDDLE;
+            cancelPendingRelease(button);
+            xServer.injectPointerButtonRelease(button);
             twoFingerMiddleButtonDown = false;
         }
     }
@@ -1055,6 +1107,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     private void pressPointerButtonLeft(Finger finger) {
         if (isEnabled() && this.pointerButtonLeftEnabled) {
+            Pointer.Button button = Pointer.Button.BUTTON_LEFT;
+            cancelPendingRelease(button);
             // Relative mouse movement support
             if (this.xServer.isRelativeMouseMovement()) {
                 this.xServer.getWinHandler().mouseEvent(MouseEventFlags.LEFTDOWN, 0, 0, 0);
@@ -1062,7 +1116,6 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 return;
             }
             Pointer pointer = this.xServer.pointer;
-            Pointer.Button button = Pointer.Button.BUTTON_LEFT;
             if (!pointer.isButtonPressed(button)) {
                 this.xServer.injectPointerButtonPress(button);
                 this.fingerPointerButtonLeft = finger;
@@ -1072,6 +1125,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     private void pressPointerButtonRight(Finger finger) {
         if (isEnabled() && this.pointerButtonRightEnabled) {
+            Pointer.Button button = Pointer.Button.BUTTON_RIGHT;
+            cancelPendingRelease(button);
             // Relative mouse movement support
             if (this.xServer.isRelativeMouseMovement()) {
                 this.xServer.getWinHandler().mouseEvent(MouseEventFlags.RIGHTDOWN, 0, 0, 0);
@@ -1079,7 +1134,6 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 return;
             }
             Pointer pointer = this.xServer.pointer;
-            Pointer.Button button = Pointer.Button.BUTTON_RIGHT;
             if (!pointer.isButtonPressed(button)) {
                 this.xServer.injectPointerButtonPress(button);
                 this.fingerPointerButtonRight = finger;
@@ -1088,36 +1142,16 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     }
 
     private void releasePointerButtonLeft(Finger finger) {
-        // Relative mouse movement support
-        if (isEnabled() && this.pointerButtonLeftEnabled && finger == this.fingerPointerButtonLeft && this.xServer.isRelativeMouseMovement()) {
-            postDelayed(() -> {
-                xServer.getWinHandler().mouseEvent(MouseEventFlags.LEFTUP, 0, 0, 0);
-                fingerPointerButtonLeft = null;
-            }, 30);
-            return;
-        }
-        if (isEnabled() && this.pointerButtonLeftEnabled && finger == this.fingerPointerButtonLeft && this.xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
-            postDelayed(() -> {
-                xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
-                fingerPointerButtonLeft = null;
-            }, 30);
+        if (isEnabled() && this.pointerButtonLeftEnabled && finger == this.fingerPointerButtonLeft) {
+            delayedRelease(Pointer.Button.BUTTON_LEFT);
+            fingerPointerButtonLeft = null;
         }
     }
 
     private void releasePointerButtonRight(Finger finger) {
-        // Relative mouse movement support
-        if (isEnabled() && this.pointerButtonRightEnabled && finger == this.fingerPointerButtonRight && this.xServer.isRelativeMouseMovement()) {
-            postDelayed(() -> {
-                xServer.getWinHandler().mouseEvent(MouseEventFlags.RIGHTUP, 0, 0, 0);
-                fingerPointerButtonRight = null;
-            }, 30);
-            return;
-        }
-        if (isEnabled() && this.pointerButtonRightEnabled && finger == this.fingerPointerButtonRight && this.xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_RIGHT)) {
-            postDelayed(() -> {
-                xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
-                fingerPointerButtonRight = null;
-            }, 30);
+        if (isEnabled() && this.pointerButtonRightEnabled && finger == this.fingerPointerButtonRight) {
+            delayedRelease(Pointer.Button.BUTTON_RIGHT);
+            fingerPointerButtonRight = null;
         }
     }
 
@@ -1156,50 +1190,39 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
             int actionButton = event.getActionButton();
             switch (event.getAction()) {
                 case MotionEvent.ACTION_BUTTON_PRESS:
-                    if (actionButton == MotionEvent.BUTTON_PRIMARY) {
+                    Pointer.Button pressBtn = externalToXButton(actionButton);
+                    if (pressBtn != null) {
+                        cancelPendingRelease(pressBtn);
                         if (xServer.isRelativeMouseMovement())
-                            xServer.getWinHandler().mouseEvent(MouseEventFlags.LEFTDOWN, 0, 0, 0);
+                            xServer.getWinHandler().mouseEvent(buttonToDownFlag(pressBtn), 0, 0, 0);
                         else
-                            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
-                    } else if (actionButton == MotionEvent.BUTTON_SECONDARY) {
-                        if (xServer.isRelativeMouseMovement())
-                            xServer.getWinHandler().mouseEvent(MouseEventFlags.RIGHTDOWN, 0, 0, 0);
-                        else
-                            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT);
-                    } else if (actionButton == MotionEvent.BUTTON_TERTIARY) {
-                        if (xServer.isRelativeMouseMovement())
-                            xServer.getWinHandler().mouseEvent(MouseEventFlags.MIDDLEDOWN, 0, 0, 0);
-                        else
-                            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_MIDDLE);
+                            xServer.injectPointerButtonPress(pressBtn);
                     }
                     handled = true;
                     break;
                 case MotionEvent.ACTION_BUTTON_RELEASE:
-                    if (actionButton == MotionEvent.BUTTON_PRIMARY) {
-                        if (xServer.isRelativeMouseMovement())
-                            xServer.getWinHandler().mouseEvent(MouseEventFlags.LEFTUP, 0, 0, 0);
-                        else
-                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
-                    } else if (actionButton == MotionEvent.BUTTON_SECONDARY) {
-                        if (xServer.isRelativeMouseMovement())
-                            xServer.getWinHandler().mouseEvent(MouseEventFlags.RIGHTUP, 0, 0, 0);
-                        else
-                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
-                    } else if (actionButton == MotionEvent.BUTTON_TERTIARY) {
-                        if (xServer.isRelativeMouseMovement())
-                            xServer.getWinHandler().mouseEvent(MouseEventFlags.MIDDLEUP, 0, 0, 0);
-                        else
-                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_MIDDLE);
-                    }
+                    delayedRelease(externalToXButton(actionButton));
                     handled = true;
                     break;
                 case MotionEvent.ACTION_MOVE:
                 case MotionEvent.ACTION_HOVER_MOVE:
                     float[] transformedPoint = XForm.transformPoint(xform, event.getX(), event.getY());
-                    if (xServer.isRelativeMouseMovement())
-                        xServer.getWinHandler().mouseEvent(MouseEventFlags.MOVE, (int)transformedPoint[0], (int)transformedPoint[1], 0);
-                    else
-                        xServer.injectPointerMove((int)transformedPoint[0], (int)transformedPoint[1]);
+                    int tx = Mathf.clamp((int)transformedPoint[0], 0, xServer.screenInfo.width - 1);
+                    int ty = Mathf.clamp((int)transformedPoint[1], 0, xServer.screenInfo.height - 1);
+
+                    if (xServer.isRelativeMouseMovement()) {
+                        // If we are in relative mode but not captured (or using standard events),
+                        // calculate delta manually to avoid sending absolute coordinates to the guest.
+                        int dx = tx - xServer.pointer.getX();
+                        int dy = ty - xServer.pointer.getY();
+
+                        // Only send if the delta is reasonable (prevents initial jumps)
+                        if (Math.abs(dx) < 600 && Math.abs(dy) < 600) {
+                            xServer.getWinHandler().mouseEvent(MouseEventFlags.MOVE, dx, dy, 0);
+                        }
+                    }
+
+                    xServer.injectPointerMove(tx, ty);
                     handled = true;
                     break;
                 case MotionEvent.ACTION_SCROLL:
@@ -1241,23 +1264,148 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     @Override // android.view.View.OnCapturedPointerListener
     public boolean onCapturedPointer(View view, MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_MOVE) {
-            float dx = 0f;
-            float dy = 0f;
-
-            int historySize = event.getHistorySize();
-            for (int i = 0; i < historySize; i++) {
-                dx += event.getHistoricalX(i);
-                dy += event.getHistoricalY(i);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE) {
+            // Xiaomi Fix: Skip the first move event after capture because it often 
+            // contains absolute coordinates that cause the cursor to jump to the corner.
+            if (isFirstCapturedMove) {
+                isFirstCapturedMove = false;
+                return true;
             }
 
-            dx += event.getX();
-            dy += event.getY();
-            this.xServer.injectPointerMoveDelta(Mathf.roundPoint(dx), Mathf.roundPoint(dy));
+            // Prefer AXIS_RELATIVE if the device reports it (more reliable on some Xiaomi ROMs)
+            float dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X);
+            float dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y);
+
+            // Fallback to standard X/Y if relative axes are 0 (they report deltas in captured mode)
+            if (dx == 0 && dy == 0) {
+                dx = event.getX();
+                dy = event.getY();
+            }
+
+            int historySize = event.getHistorySize();
+            if (historySize > 0) {
+                for (int i = 0; i < historySize; i++) {
+                    float hx = event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_X, i);
+                    float hy = event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i);
+                    if (hx == 0 && hy == 0) {
+                        dx += event.getHistoricalX(i);
+                        dy += event.getHistoricalY(i);
+                    } else {
+                        dx += hx;
+                        dy += hy;
+                    }
+                }
+            }
+
+            // Apply sensitivity to captured movement
+            dx *= sensitivity;
+            dy *= sensitivity;
+
+            // Handle suspiciously large deltas (absolute coords leak)
+            if (Math.abs(dx) > 600 || Math.abs(dy) > 600) return true;
+
+            dx += capturedPointerRemainderX;
+            dy += capturedPointerRemainderY;
+
+            int idx = Mathf.roundPoint(dx);
+            int idy = Mathf.roundPoint(dy);
+
+            capturedPointerRemainderX = dx - idx;
+            capturedPointerRemainderY = dy - idy;
+
+            if (idx != 0 || idy != 0) {
+                // Prevent X11 short overflow by clamping to Short limits rather than screen bounds.
+                // Clamping to screen width/height breaks infinite dragging in PC games that rely on 
+                // the cursor going out of physical bounds.
+                int candX = this.xServer.pointer.getX() + idx;
+                int candY = this.xServer.pointer.getY() + idy;
+                int clampedX = Mathf.clamp(candX, Short.MIN_VALUE, Short.MAX_VALUE);
+                int clampedY = Mathf.clamp(candY, Short.MIN_VALUE, Short.MAX_VALUE);
+                int safeDx = clampedX - this.xServer.pointer.getX();
+                int safeDy = clampedY - this.xServer.pointer.getY();
+
+                // Update local X11 pointer
+                if (safeDx != 0 || safeDy != 0) {
+                    this.xServer.injectPointerMoveDelta(safeDx, safeDy);
+                }
+                
+                // IMPORTANT: If we are in relative mouse mode (common in games),
+                // we must also send the *original* delta to the Windows side via WinHandler
+                // because games read raw relative motion, not clamped screen coordinates.
+                if (this.xServer.isRelativeMouseMovement()) {
+                    this.xServer.getWinHandler().mouseEvent(MouseEventFlags.MOVE, idx, idy, 0);
+                }
+            }
             return true;
         }
+
+        if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE || action == MotionEvent.ACTION_SCROLL) {
+            return onExternalMouseCapturedButtonEvent(event);
+        }
+
         event.setSource(event.getSource() | InputDevice.SOURCE_MOUSE);
         return onExternalMouseEvent(event);
+    }
+
+    private boolean onExternalMouseCapturedButtonEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        int actionButton = event.getActionButton();
+
+        // If the trackpad physical click is pressed, but it doesn't specify secondary/tertiary,
+        // we can infer it from the number of fingers resting on the trackpad.
+        if (actionButton == MotionEvent.BUTTON_PRIMARY || actionButton == 0) {
+            int pointerCount = event.getPointerCount();
+            if (pointerCount == 2) actionButton = MotionEvent.BUTTON_SECONDARY;
+            else if (pointerCount == 3) actionButton = MotionEvent.BUTTON_TERTIARY;
+            else actionButton = MotionEvent.BUTTON_PRIMARY;
+        }
+
+        if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+            handleExternalMouseButton(actionButton, true);
+            return true;
+        } else if (action == MotionEvent.ACTION_BUTTON_RELEASE) {
+            handleExternalMouseButton(actionButton, false);
+            return true;
+        } else if (action == MotionEvent.ACTION_SCROLL) {
+            return handleExternalMouseScroll(event);
+        }
+        return false;
+    }
+
+    private void handleExternalMouseButton(int actionButton, boolean pressed) {
+        Pointer.Button btn = null;
+        if (actionButton == MotionEvent.BUTTON_PRIMARY) btn = Pointer.Button.BUTTON_LEFT;
+        else if (actionButton == MotionEvent.BUTTON_SECONDARY) btn = Pointer.Button.BUTTON_RIGHT;
+        else if (actionButton == MotionEvent.BUTTON_TERTIARY) btn = Pointer.Button.BUTTON_MIDDLE;
+
+        // Ensure we always have a default button if the actionButton was not explicitly set (e.g. raw finger tap)
+        if (btn == null) btn = Pointer.Button.BUTTON_LEFT;
+
+        if (pressed) {
+            cancelPendingRelease(btn);
+            if (xServer.isRelativeMouseMovement())
+                xServer.getWinHandler().mouseEvent(buttonToDownFlag(btn), 0, 0, 0);
+            else
+                xServer.injectPointerButtonPress(btn);
+        } else {
+            delayedRelease(btn);
+        }
+    }
+
+    private boolean handleExternalMouseScroll(MotionEvent event) {
+        float scrollY = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+        if (Math.abs(scrollY) >= 1.0f) {
+            if (xServer.isRelativeMouseMovement())
+                xServer.getWinHandler().mouseEvent(MouseEventFlags.WHEEL, 0, 0, (int) scrollY);
+            else {
+                Pointer.Button scrollBtn = scrollY > 0 ? Pointer.Button.BUTTON_SCROLL_UP : Pointer.Button.BUTTON_SCROLL_DOWN;
+                xServer.injectPointerButtonPress(scrollBtn);
+                xServer.injectPointerButtonRelease(scrollBtn);
+            }
+            return true;
+        }
+        return false;
     }
 
     public void setSimTouchScreen(boolean simTouchScreen) {
