@@ -1348,28 +1348,23 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         return onExternalMouseEvent(event);
     }
 
-    private int lastCapturedMouseButton = MotionEvent.BUTTON_PRIMARY;
-
     private boolean onExternalMouseCapturedButtonEvent(MotionEvent event) {
         int action = event.getActionMasked();
         int actionButton = event.getActionButton();
 
+        // If the trackpad physical click is pressed, but it doesn't specify secondary/tertiary,
+        // we can infer it from the number of fingers resting on the trackpad.
+        if (actionButton == MotionEvent.BUTTON_PRIMARY || actionButton == 0) {
+            int pointerCount = event.getPointerCount();
+            if (pointerCount == 2) actionButton = MotionEvent.BUTTON_SECONDARY;
+            else if (pointerCount == 3) actionButton = MotionEvent.BUTTON_TERTIARY;
+            else actionButton = MotionEvent.BUTTON_PRIMARY;
+        }
+
         if (action == MotionEvent.ACTION_BUTTON_PRESS) {
-            // If the trackpad physical click is pressed, but it doesn't specify secondary/tertiary,
-            // we can infer it from the number of fingers resting on the trackpad.
-            if (actionButton == MotionEvent.BUTTON_PRIMARY || actionButton == 0) {
-                int pointerCount = event.getPointerCount();
-                if (pointerCount == 2) actionButton = MotionEvent.BUTTON_SECONDARY;
-                else if (pointerCount == 3) actionButton = MotionEvent.BUTTON_TERTIARY;
-                else actionButton = MotionEvent.BUTTON_PRIMARY;
-            }
-            lastCapturedMouseButton = actionButton; // Cache the inferred button for the release
             handleExternalMouseButton(actionButton, true);
             return true;
         } else if (action == MotionEvent.ACTION_BUTTON_RELEASE) {
-            // Use the button we inferred during PRESS, because the user might have lifted
-            // an extra finger during the click, changing event.getPointerCount() incorrectly.
-            if (actionButton == 0) actionButton = lastCapturedMouseButton;
             handleExternalMouseButton(actionButton, false);
             return true;
         } else if (action == MotionEvent.ACTION_SCROLL) {
@@ -1379,10 +1374,13 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     }
 
     private void handleExternalMouseButton(int actionButton, boolean pressed) {
-        Pointer.Button btn = externalToXButton(actionButton);
+        Pointer.Button btn = null;
+        if (actionButton == MotionEvent.BUTTON_PRIMARY) btn = Pointer.Button.BUTTON_LEFT;
+        else if (actionButton == MotionEvent.BUTTON_SECONDARY) btn = Pointer.Button.BUTTON_RIGHT;
+        else if (actionButton == MotionEvent.BUTTON_TERTIARY) btn = Pointer.Button.BUTTON_MIDDLE;
 
-        // Do not fallback to LEFT click for unsupported/unmapped buttons to avoid phantom clicks
-        if (btn == null) return;
+        // Ensure we always have a default button if the actionButton was not explicitly set (e.g. raw finger tap)
+        if (btn == null) btn = Pointer.Button.BUTTON_LEFT;
 
         if (pressed) {
             cancelPendingRelease(btn);
